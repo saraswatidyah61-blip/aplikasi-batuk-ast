@@ -38,7 +38,7 @@ from transformers import ASTFeatureExtractor, ASTForAudioClassification, AutoCon
 # UBAH BARIS INI DENGAN ID MODEL HUGGING FACE ANDA SAAT DI GITHUB
 # Contoh: DEFAULT_MODEL_SOURCE = "dyahs/skrining-batuk-ast"
 # =====================================================================
-DEFAULT_MODEL_SOURCE = "Deploy_AST_3Kelas_TVT"
+DEFAULT_MODEL_SOURCE = "dyahs/skrining-batuk-ast"
 
 BASE_MODEL_NAME = "MIT/ast-finetuned-audioset-10-10-0.4593"
 TARGET_SR = 16000
