@@ -417,7 +417,7 @@ def main():
 
                 st.info(
                     "Catatan: Sistem ini dirancang sebagai alat bantu skrining akustik awal pada penelitian "
-                    "skripsi dan tidak menggantikan pemeriksaan klinis oleh tenaga medis profesional."
+                    "dan tidak menggantikan pemeriksaan klinis oleh tenaga medis profesional."
                 )
 
             except ValueError as val_err:
