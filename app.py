@@ -1,0 +1,1 @@
+DEFAULT_MODEL_SOURCE = "Deploy_AST_3Kelas_TVT"
