@@ -13,16 +13,18 @@ Panduan Singkat File Pendukung (Streamlit Community Cloud / Lokal):
    numpy
    matplotlib
 
-2. Isi file `packages.txt` (khusus deploy online di share.streamlit.io):
+2. Isi file `packages.txt` (WAJIB ada di GitHub agar format .webm & .mp3 terbaca):
    ffmpeg
    libsndfile1
 """
 
+import hashlib
 import io
 import os
+import subprocess
 import tempfile
 import time
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import librosa
 import matplotlib.pyplot as plt
@@ -33,10 +35,10 @@ import torch
 from transformers import ASTFeatureExtractor, ASTForAudioClassification, AutoConfig
 
 # =====================================================================
-# UBAH BARIS INI JIKA SUDAH UNGGAH MODEL KE HUGGING FACE MODEL HUB
-# Contoh: DEFAULT_MODEL_SOURCE = "budi-skripsi/ast-batuk-3kelas"
+# UBAH BARIS INI DENGAN ID MODEL HUGGING FACE ANDA SAAT DI GITHUB
+# Contoh: DEFAULT_MODEL_SOURCE = "dyahs/skrining-batuk-ast"
 # =====================================================================
-DEFAULT_MODEL_SOURCE = "dyahs/skrining-batuk-ast"
+DEFAULT_MODEL_SOURCE = "Deploy_AST_3Kelas_TVT"
 
 BASE_MODEL_NAME = "MIT/ast-finetuned-audioset-10-10-0.4593"
 TARGET_SR = 16000
@@ -52,7 +54,7 @@ ID2LABEL: Dict[int, str] = {
     2: "Wet Cough",
 }
 
-CLASS_INFO: Dict[str, Dict[str, str]] = {
+CLASS_INFO: Dict[str, Dict[str, object]] = {
     "Non-Cough": {
         "badge_color": "#4B636E",
         "bg_color": "#F1F5F9",
@@ -61,6 +63,17 @@ CLASS_INFO: Dict[str, Dict[str, str]] = {
             "Sinyal audio teridentifikasi sebagai suara latar, percakapan, napas biasa, "
             "atau bunyi lingkungan tanpa pola ledakan akustik khas batuk."
         ),
+        "pemicu_umum": (
+            "Rekaman belum menangkap fase hentakan batuk yang jelas atau jarak mikrofon terlalu jauh."
+        ),
+        "perawatan_mandiri": [
+            "Jika Anda tidak sedang mengalami keluhan batuk, tidak diperlukan tindakan penanganan khusus.",
+            "Jika Anda sebenarnya ingin memeriksa suara batuk, ulangi perekaman di ruangan yang lebih tenang.",
+            "Posisikan mikrofon sekitar 15–25 cm dari mulut dan rekam tepat saat batuk berlangsung selama 2–4 detik.",
+        ],
+        "hindari": [
+            "Hindari merekam ulang suara dari speaker perangkat lain karena peredam bising browser dapat mengubah karakter suara.",
+        ],
     },
     "Dry Cough": {
         "badge_color": "#9A5212",
@@ -68,19 +81,55 @@ CLASS_INFO: Dict[str, Dict[str, str]] = {
         "ringkasan": "Batuk Kering (Dry Cough)",
         "penjelasan": (
             "Terdeteksi pola ledakan energi vertikal yang tajam dengan jeda bersih "
-            "tanpa resonansi getaran mukus atau dahak sekunder."
+            "tanpa resonansi getaran lendir atau dahak sekunder di saluran napas."
         ),
+        "pemicu_umum": (
+            "Umumnya dipicu oleh iritasi tenggorokan (udara kering/dingin, debu, asap), "
+            "fase awal infeksi virus saluran napas atas (flu/radang tenggorokan), alergi, atau naiknya asam lambung (refluks)."
+        ),
+        "perawatan_mandiri": [
+            "Minum air putih hangat secara berkala (atau air hangat dengan sedikit madu bagi dewasa) untuk melembapkan tenggorokan dan meredakan rasa gatal.",
+            "Usahakan tidak memaksakan batuk berulang terlalu keras karena gesekan kuat pada pita suara dapat memperparah rasa gatal di tenggorokan.",
+            "Gunakan pelembap udara atau hindari paparan AC yang terlalu dingin dan kering secara langsung.",
+            "Tinggikan sedikit posisi bantal saat tidur bila batuk kering terasa lebih sering muncul pada malam hari.",
+        ],
+        "hindari": [
+            "Hindari paparan asap rokok, polusi, debu, parfum menyengat, serta makanan berminyak atau terlalu pedas/asam.",
+            "Konsultasikan ke apoteker atau dokter bila memerlukan obat pereda batuk kering (antitusif) yang sesuai.",
+        ],
     },
     "Wet Cough": {
         "badge_color": "#0D7A8A",
         "bg_color": "#E0F2FE",
         "ringkasan": "Batuk Berdahak (Wet Cough)",
         "penjelasan": (
-            "Terdeteksi spektrum energi yang padat dan berlanjut setelah fase ledakan awal, "
-            "konsisten dengan karakter getaran lendir atau mukus di saluran napas."
+            "Terdeteksi spektrum energi akustik yang padat dan berlanjut setelah fase ledakan awal, "
+            "konsisten dengan getaran lendir atau mukus di saluran pernapasan."
         ),
+        "pemicu_umum": (
+            "Umumnya berkaitan dengan produksi lendir berlebih akibat infeksi saluran pernapasan "
+            "(seperti flu, bronkitis akut, atau pemulihan pasca-infeksi) maupun lendir hidung/sinus yang turun ke tenggorokan (post-nasal drip)."
+        ),
+        "perawatan_mandiri": [
+            "Perbanyak minum air putih hangat sepanjang hari agar lendir/dahak menjadi lebih encer dan mudah dikeluarkan.",
+            "Jangan menahan batuk berdahak secara paksa—refleks batuk produktif justru dibutuhkan tubuh untuk membersihkan lendir dari saluran napas.",
+            "Hirup uap air hangat (misalnya dari semangkuk air hangat atau saat mandi air hangat) untuk membantu melonggarkan jalan napas.",
+            "Buang dahak pada tisu tertutup, terapkan etika batuk, dan cukupkan waktu istirahat.",
+        ],
+        "hindari": [
+            "Jangan mengonsumsi antibiotik tanpa pemeriksaan dan resep dokter karena sebagian besar batuk akut disebabkan oleh virus.",
+            "Hindari obat penekan refleks batuk kering tanpa saran tenaga medis; tanyakan opsi pengencer dahak (mukolitik/ekspektoran) ke apoteker atau dokter.",
+        ],
     },
 }
+
+RED_FLAGS: List[str] = [
+    "Batuk berlangsung terus-menerus lebih dari 2–3 minggu tanpa perbaikan.",
+    "Disertai sesak napas, napas terasa berat/berbunyi (mengi), atau nyeri dada.",
+    "Demam tinggi yang menetap lebih dari 3 hari atau keringat dingin berlebih di malam hari.",
+    "Dahak berubah kental berwarna kuning-kehijauan pekat, kecokelatan, atau terdapat bercak darah.",
+    "Disertai penurunan berat badan tanpa sebab jelas, sulit menelan, atau tubuh terasa sangat lemas.",
+]
 
 
 def get_configured_model_source() -> str:
@@ -155,6 +204,47 @@ def load_ast_pipeline(mode: str, source_path: str):
     return processor, model, device
 
 
+def load_audio_robust(tmp_path: str, target_sr: int = TARGET_SR) -> np.ndarray:
+    """Mendekode berbagai format audio termasuk .webm/.mp3/.ogg via ffmpeg agar tahan di Python 3.12+."""
+    ext = os.path.splitext(tmp_path)[1].lower()
+    if ext not in (".wav", ".flac"):
+        wav_converted = tmp_path + "_16k.wav"
+        try:
+            proc = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    tmp_path,
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    str(target_sr),
+                    wav_converted,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if proc.returncode == 0 and os.path.exists(wav_converted):
+                y, _ = sf.read(wav_converted, dtype="float32")
+                return y
+        except FileNotFoundError:
+            if ext == ".webm":
+                raise ValueError(
+                    "Format `.webm` membutuhkan paket sistem `ffmpeg`. Pastikan di GitHub Anda sudah "
+                    "ada file bernama persis `packages.txt` berisi baris `ffmpeg`, lalu klik menu "
+                    "`Manage app -> ⋮ -> Reboot app` di pojok kanan bawah Streamlit."
+                )
+        finally:
+            if os.path.exists(wav_converted):
+                os.remove(wav_converted)
+
+    y, _ = librosa.load(tmp_path, sr=target_sr, mono=True)
+    return y.astype(np.float32)
+
+
 def extract_3s_window(
     y: np.ndarray,
     sr: int = TARGET_SR,
@@ -203,7 +293,7 @@ def run_inference(
 
     try:
         t0 = time.perf_counter()
-        y_raw, _ = librosa.load(tmp_path, sr=TARGET_SR, mono=True)
+        y_raw = load_audio_robust(tmp_path, target_sr=TARGET_SR)
 
         if len(y_raw) < int(MIN_DURATION_SEC * TARGET_SR):
             raise ValueError(
@@ -242,6 +332,7 @@ def run_inference(
             "wav_3s_bytes": wav_buf.read(),
             "segment_note": segment_note,
             "elapsed_ms": elapsed_ms,
+            "device": str(device).upper(),
         }
     finally:
         if os.path.exists(tmp_path):
@@ -277,9 +368,65 @@ def plot_waveform_and_spectrogram(y_3s: np.ndarray, spec: np.ndarray) -> plt.Fig
     return fig
 
 
+def render_followup_guidance(label: str, meta: Dict[str, object]) -> None:
+    """Menampilkan rekomendasi tindak lanjut dan tanda bahaya sesuai kelas hasil deteksi."""
+    st.markdown("#### 🩺 Panduan Tindak Lanjut & Penanganan Awal")
+
+    st.markdown(
+        f"""
+        <div class="info-panel">
+            <div style="font-weight:700; color:#0B1F2A; margin-bottom:0.25rem;">Kemungkinan Pemicu Umum</div>
+            <div style="font-size:0.93rem; color:#334155;">{meta['pemicu_umum']}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if label in ("Dry Cough", "Wet Cough"):
+        col_care, col_warn = st.columns(2)
+
+        with col_care:
+            care_items = "".join(f"<li>{item}</li>" for item in meta["perawatan_mandiri"])
+            avoid_items = "".join(f"<li>{item}</li>" for item in meta["hindari"])
+            st.markdown(
+                f"""
+                <div class="care-box">
+                    <div class="box-title" style="color:#0D7A8A;">✅ Perawatan Mandiri Awal</div>
+                    <ul class="clean-list">{care_items}</ul>
+                    <div class="box-title" style="color:#9A5212; margin-top:0.75rem;">⚠️ Hal yang Sebaiknya Dihindari</div>
+                    <ul class="clean-list">{avoid_items}</ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        with col_warn:
+            red_items = "".join(f"<li>{flag}</li>" for flag in RED_FLAGS)
+            st.markdown(
+                f"""
+                <div class="alert-box">
+                    <div class="box-title" style="color:#B91C1C;">🚨 Segera Periksa ke Dokter Bila:</div>
+                    <ul class="clean-list">{red_items}</ul>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+    else:
+        care_items = "".join(f"<li>{item}</li>" for item in meta["perawatan_mandiri"])
+        st.markdown(
+            f"""
+            <div class="care-box">
+                <div class="box-title" style="color:#0D7A8A;">💡 Saran Perekaman Ulang</div>
+                <ul class="clean-list">{care_items}</ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
 def main():
     st.set_page_config(
-        page_title="CoughAST — Klasifikasi Suara Batuk 3 Kelas",
+        page_title="CoughAST — Skrining & Klasifikasi Suara Batuk",
         page_icon="🫁",
         layout="centered",
     )
@@ -303,40 +450,71 @@ def main():
             margin-top: 0.8rem;
             margin-bottom: 1rem;
         }
+        .info-panel {
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 10px;
+            padding: 0.9rem 1.1rem;
+            margin-bottom: 0.85rem;
+        }
+        .care-box {
+            background: #F0FDFA;
+            border: 1px solid #CCFBF1;
+            border-radius: 12px;
+            padding: 1rem 1.15rem;
+            height: 100%;
+        }
+        .alert-box {
+            background: #FEF2F2;
+            border: 1px solid #FECACA;
+            border-radius: 12px;
+            padding: 1rem 1.15rem;
+            height: 100%;
+        }
+        .box-title {
+            font-size: 0.96rem;
+            font-weight: 700;
+            margin-bottom: 0.45rem;
+        }
+        .clean-list {
+            margin: 0;
+            padding-left: 1.15rem;
+            font-size: 0.9rem;
+            color: #1E293B;
+            line-height: 1.5;
+        }
+        .clean-list li {
+            margin-bottom: 0.35rem;
+        }
         </style>
         <div class="hero-box">
-            <h2>🫁 Klasifikasi Audio Batuk 3 Kelas (AST)</h2>
-            <p>Deteksi <b>Non-Cough</b>, <b>Dry Cough</b>, dan <b>Wet Cough</b> berbasis
-            <i>Audio Spectrogram Transformer</i> (16 kHz · 3 Detik · Pure Argmax)</p>
+            <h2>🫁 Skrining & Klasifikasi Suara Batuk</h2>
+            <p>Identifikasi akustik <b>Non-Cough</b>, <b>Dry Cough</b>, dan <b>Wet Cough</b>
+            beserta panduan penanganan awal berbasis <i>Audio Spectrogram Transformer</i></p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
     with st.sidebar:
-        st.subheader("⚙️ Konfigurasi Sistem")
-        custom_model_dir = st.text_input(
-            "Folder Lokal / ID Model Hugging Face",
-            value=get_configured_model_source(),
-            help="Contoh online: username-anda/ast-batuk-3kelas | Contoh lokal: Deploy_AST_3Kelas_TVT",
-        )
-        mode, resolved_path = resolve_model_location(custom_model_dir)
-        if mode == "missing":
-            st.error(f"Model belum ditemukan di `{resolved_path}`.")
-            st.caption(
-                "Isi dengan ID Model Hugging Face Anda (contoh: `namauser/ast-batuk-3kelas`) "
-                "atau letakkan folder `Deploy_AST_3Kelas_TVT` sejajar dengan `app.py`."
-            )
-        else:
-            st.success(f"Sumber model siap (`{mode}`)")
-            st.caption(f"Target: `{resolved_path}`")
-
-        st.markdown("### Panduan Perekaman")
+        st.markdown("### 🎙️ Panduan Perekaman")
         st.caption(
             "1. Gunakan ruangan yang relatif tenang.\n"
             "2. Posisikan mikrofon sekitar 15–25 cm dari mulut.\n"
             "3. Rekam suara batuk alami berdurasi 2–4 detik."
         )
+        with st.expander("⚙️ Pengaturan Sumber Model"):
+            custom_model_dir = st.text_input(
+                "Folder Lokal / ID Model Hugging Face",
+                value=get_configured_model_source(),
+                help="Contoh online: namauser/ast-batuk-3kelas | Contoh lokal: Deploy_AST_3Kelas_TVT",
+            )
+            mode, resolved_path = resolve_model_location(custom_model_dir)
+            if mode == "missing":
+                st.error(f"Model belum ditemukan di `{resolved_path}`.")
+            else:
+                st.success(f"Model siap (`{mode}`)")
+                st.caption(f"Target: `{resolved_path}`")
 
     tab_mic, tab_upload = st.tabs(["🎙️ Rekam Mikrofon Langsung", "📂 Unggah File Audio"])
 
@@ -355,75 +533,81 @@ def main():
 
     with tab_upload:
         uploaded = st.file_uploader(
-            "Pilih file rekaman audio (.wav, .mp3, .ogg, .flac, .webm)",
-            type=["wav", "mp3", "ogg", "flac", "webm"],
+            "Pilih file rekaman audio (.wav, .webm, .ogg, .mp3, .flac, .m4a, .mp4)",
+            type=["wav", "webm", "ogg", "mp3", "flac", "m4a", "mp4", "opus"],
         )
         if uploaded is not None:
-            st.audio(uploaded)
+            fmt = "audio/webm" if uploaded.name.lower().endswith(".webm") else None
+            st.audio(uploaded, format=fmt)
             audio_payload = (uploaded.getvalue(), uploaded.name)
 
     if audio_payload is not None:
+        audio_hash = hashlib.md5(audio_payload[0]).hexdigest()
+        if st.session_state.get("last_audio_hash") != audio_hash:
+            st.session_state.pop("last_result", None)
+
         if mode == "missing":
+            st.error(
+                f"Model belum ditemukan di `{resolved_path}`. Buka menu **⚙️ Pengaturan Sumber Model** di sebelah kiri."
+            )
             st.stop()
 
         analyze_clicked = st.button("🔍 Analisis Suara Batuk", type="primary", use_container_width=True)
         if analyze_clicked:
             try:
-                with st.spinner("Memuat model AST dan mengekstraksi fitur Log-Mel 3 detik..."):
+                with st.spinner("Memproses sinyal audio 3 detik dan menganalisis karakteristik batuk..."):
                     processor, model, device = load_ast_pipeline(mode, resolved_path)
-                    res = run_inference(
+                    st.session_state["last_result"] = run_inference(
                         audio_bytes=audio_payload[0],
                         filename=audio_payload[1],
                         processor=processor,
                         model=model,
                         device=device,
                     )
-
-                label = res["pred_label"]
-                meta = CLASS_INFO[label]
-                conf_pct = res["confidence"] * 100.0
-
-                st.markdown(
-                    f"""
-                    <div class="result-card" style="background:{meta['bg_color']}; border-left-color:{meta['badge_color']};">
-                        <div style="font-size:0.85rem; font-weight:600; color:{meta['badge_color']}; text-transform:uppercase;">
-                            Hasil Prediksi (Pure Argmax · {res['elapsed_ms']:.0f} ms · {str(device).upper()})
-                        </div>
-                        <div style="font-size:1.5rem; font-weight:700; color:#13262F; margin:0.2rem 0;">
-                            {meta['ringkasan']} — {conf_pct:.2f}%
-                        </div>
-                        <div style="font-size:0.94rem; color:#1E293B;">
-                            {meta['penjelasan']}
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
-                st.markdown("#### Distribusi Probabilitas Kelas (`Softmax`)")
-                for cls_name, prob_val in res["probs"].items():
-                    col_lbl, col_bar, col_val = st.columns([2.2, 5.5, 1.3])
-                    col_lbl.markdown(f"**{cls_name}**" if cls_name == label else cls_name)
-                    col_bar.progress(min(max(prob_val, 0.0), 1.0))
-                    col_val.markdown(f"`{prob_val * 100:.2f}%`")
-
-                st.markdown("#### Segmen Audio 3.0 Detik & Representasi Spektrogram")
-                st.caption(res["segment_note"])
-                st.audio(res["wav_3s_bytes"], format="audio/wav")
-
-                fig = plot_waveform_and_spectrogram(res["y_3s"], res["spec"])
-                st.pyplot(fig, use_container_width=True)
-                plt.close(fig)
-
-                st.info(
-                    "Catatan: Sistem ini dirancang sebagai alat bantu skrining akustik awal pada penelitian "
-                    "dan tidak menggantikan pemeriksaan klinis oleh tenaga medis profesional."
-                )
-
+                    st.session_state["last_audio_hash"] = audio_hash
             except ValueError as val_err:
                 st.warning(str(val_err))
             except Exception as exc:
                 st.error(f"Terjadi kendala saat memproses audio: {exc}")
+
+        if "last_result" in st.session_state:
+            res = st.session_state["last_result"]
+            label = res["pred_label"]
+            meta = CLASS_INFO[label]
+            conf_pct = res["confidence"] * 100.0
+
+            st.markdown(
+                f"""
+                <div class="result-card" style="background:{meta['bg_color']}; border-left-color:{meta['badge_color']};">
+                    <div style="font-size:0.85rem; font-weight:600; color:{meta['badge_color']}; text-transform:uppercase;">
+                        Hasil Identifikasi ({res['elapsed_ms']:.0f} ms · {res['device']})
+                    </div>
+                    <div style="font-size:1.5rem; font-weight:700; color:#13262F; margin:0.2rem 0;">
+                        {meta['ringkasan']} — {conf_pct:.2f}%
+                    </div>
+                    <div style="font-size:0.94rem; color:#1E293B;">
+                        {meta['penjelasan']}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            render_followup_guidance(label, meta)
+
+            st.markdown("#### 📊 Rincian Probabilitas Kelas (`Softmax`)")
+            for cls_name, prob_val in res["probs"].items():
+                col_lbl, col_bar, col_val = st.columns([2.2, 5.5, 1.3])
+                col_lbl.markdown(f"**{cls_name}**" if cls_name == label else cls_name)
+                col_bar.progress(min(max(prob_val, 0.0), 1.0))
+                col_val.markdown(f"`{prob_val * 100:.2f}%`")
+
+            with st.expander("🔬 Lihat Detail Sinyal 3.0 Detik & Log-Mel Spectrogram", expanded=True):
+                st.caption(res["segment_note"])
+                st.audio(res["wav_3s_bytes"], format="audio/wav")
+                fig = plot_waveform_and_spectrogram(res["y_3s"], res["spec"])
+                st.pyplot(fig, use_container_width=True)
+                plt.close(fig)
 
 
 if __name__ == "__main__":
